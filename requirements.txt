@@ -1,0 +1,9 @@
+# --- Required (the app runs with only these; erasing uses basic OpenCV) ---
+flask>=2.2
+numpy
+opencv-python-headless
+pillow
+
+# --- Strongly recommended (install separately, they pull in PyTorch ~ 2 GB) ---
+#   pip install simple-lama-inpainting     -> high-quality text removal (LaMa)
+#   pip install easyocr                    -> automatic Arabic/English text detection

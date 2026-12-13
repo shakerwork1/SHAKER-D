@@ -1,0 +1,925 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d1220">
+<title>مصمّم الصور المصغّرة للبث المباشر | Live Thumbnail Studio (Python)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;700;900&family=Tajawal:wght@500;700;800&family=Changa:wght@500;700&family=IBM+Plex+Sans+Arabic:wght@500;700&family=Montserrat:wght@600;800&display=swap" rel="stylesheet">
+<style>
+:root{
+  --ink:#0d1220; --deep:#121a2e; --panel:#18213a; --line:#2b365a;
+  --gold:#e3b04b; --gold-2:#f6d98a; --paper:#f3ecdc; --mute:#9aa6c6;
+  --red:#e5383b; --ok:#4fd1a1; --warn:#f0a93b;
+}
+*{box-sizing:border-box}
+html{color-scheme:dark;-webkit-text-size-adjust:100%}
+body{
+  margin:0;background:var(--ink);color:var(--paper);
+  font:500 15px/1.55 'Cairo','Tajawal',system-ui,-apple-system,'Segoe UI',sans-serif;
+  -webkit-tap-highlight-color:transparent;
+  padding-bottom:env(safe-area-inset-bottom);
+}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+
+.app{max-width:1500px;margin:0 auto}
+.top{display:flex;align-items:baseline;gap:10px;padding:10px 14px 8px}
+.top h1{margin:0;font-size:18px;font-weight:900;color:var(--gold-2)}
+.top span{color:var(--mute);font-size:12px;font-family:'Montserrat',sans-serif;font-weight:600}
+
+/* ---------- sticky stage (canvas + gallery strip + tabs) ---------- */
+.stage{position:sticky;top:0;z-index:30;background:var(--ink);border-bottom:1px solid var(--line)}
+.cvwrap{
+  position:relative;margin:0 auto;aspect-ratio:16/9;
+  width:min(100%, calc(33vh * 16 / 9));
+  width:min(100%, calc(33dvh * 16 / 9));
+  background:#000;box-shadow:0 8px 30px rgba(0,0,0,.5);
+}
+canvas#cv{display:block;width:100%;height:100%;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.cvwrap.erasing canvas#cv{touch-action:none;cursor:crosshair}
+.cvwrap.erasing::after{content:"";position:absolute;inset:0;border:3px dashed #ff5c7a;pointer-events:none}
+.busy{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(5,8,18,.6);font-weight:800;color:var(--gold-2)}
+.busy.on{display:flex}
+
+.strip{
+  position:relative;display:flex;gap:8px;overflow-x:auto;padding:8px 12px;
+  scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch;scrollbar-width:thin;
+}
+.thumb{
+  position:relative;flex:0 0 auto;width:88px;aspect-ratio:16/9;padding:0;overflow:hidden;
+  border:2px solid transparent;border-radius:8px;background:#000;cursor:pointer;scroll-snap-align:center;
+}
+.thumb img{display:block;width:100%;height:100%;object-fit:cover}
+.thumb b{
+  position:absolute;bottom:2px;inset-inline-start:3px;min-width:18px;padding:0 4px;border-radius:5px;
+  background:rgba(0,0,0,.72);font:800 11px/18px 'Montserrat',sans-serif;text-align:center;
+}
+.thumb.local::before{content:"";position:absolute;top:4px;inset-inline-end:4px;width:8px;height:8px;border-radius:50%;background:var(--ok);z-index:1}
+.thumb.on{border-color:var(--gold)}
+
+.tabs{display:grid;grid-template-columns:repeat(4,1fr) 1.25fr;gap:6px;padding:4px 10px 10px}
+.tabs button{
+  min-height:46px;border-radius:12px;border:1px solid var(--line);background:var(--panel);
+  font-weight:700;font-size:14px;cursor:pointer;padding:0 4px;
+}
+.tabs button[aria-selected="true"]{background:var(--paper);color:#1a1d2b;border-color:var(--paper)}
+.tabs button.save{background:var(--gold);border-color:var(--gold);color:#1d1403;font-weight:900}
+
+/* ---------- panels ---------- */
+.panels{padding:14px 14px 40px}
+.panel[hidden]{display:none}
+.field{margin:0 0 16px}
+.lbl{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:6px;font-weight:700}
+.lbl small{color:var(--mute);font-weight:500;font-size:12px;font-family:'Montserrat','Cairo',sans-serif}
+.lbl output{color:var(--gold-2);font-family:'Montserrat',sans-serif;font-weight:700;font-size:13px}
+input[type=text],textarea,select{
+  width:100%;min-height:46px;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--deep);
+}
+textarea{resize:vertical;min-height:76px}
+input[type=range]{width:100%;height:36px;accent-color:var(--gold);margin:0}
+input[type=color]{width:100%;height:46px;padding:3px;border-radius:12px;border:1px solid var(--line);background:var(--deep);cursor:pointer}
+.row{display:flex;gap:10px}
+.row>*{flex:1;min-width:0}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.btn{
+  min-height:46px;padding:8px 14px;border-radius:12px;border:1px solid var(--line);background:var(--panel);
+  font-weight:700;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.25;text-align:center;
+}
+.btn small{font-weight:500;color:var(--mute);font-size:11px;font-family:'Montserrat','Cairo',sans-serif}
+.btn.primary{background:var(--gold);border-color:var(--gold);color:#1d1403}
+.btn.primary small{color:#5b4311}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+.btn[aria-pressed="true"]{background:var(--red);border-color:var(--red);color:#fff}
+.btn[aria-pressed="true"] small{color:#ffd6d7}
+.note{margin:12px 0;padding:10px 12px;border-radius:12px;background:var(--deep);border:1px solid var(--line);color:var(--mute);font-size:13px}
+.note b{color:var(--paper)}
+.chip{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;font-size:13px;font-weight:700;background:var(--deep);border:1px solid var(--line)}
+.chip i{width:9px;height:9px;border-radius:50%;background:var(--mute)}
+.chip.ok i{background:var(--ok)} .chip.warn i{background:var(--warn)}
+.check{display:flex;align-items:center;gap:10px;min-height:46px;cursor:pointer;font-weight:600}
+.check input{width:22px;height:22px;accent-color:var(--gold)}
+
+.tpls{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px}
+.tpl{padding:8px;border-radius:14px;border:2px solid var(--line);background:var(--panel);cursor:pointer;text-align:start}
+.tpl[aria-pressed="true"]{border-color:var(--gold);background:#212b4a}
+.tpl span{display:block;margin-top:6px;font-weight:700;font-size:13px;line-height:1.3}
+.tpl small{display:block;color:var(--mute);font-weight:500;font-size:11px;font-family:'Montserrat','Cairo',sans-serif}
+.mini{position:relative;aspect-ratio:16/9;border-radius:7px;overflow:hidden;background:linear-gradient(135deg,#6a7aa0,#2c3654)}
+.m1::after{content:"";position:absolute;inset:auto 0 0 0;height:58%;background:linear-gradient(transparent,rgba(0,0,0,.9))}
+.m1::before{content:"";position:absolute;left:6px;top:6px;width:24px;height:11px;border-radius:3px;background:var(--red);box-shadow:0 0 9px var(--red);z-index:1}
+.m2::after{content:"";position:absolute;top:0;bottom:0;right:0;width:40%;background:rgba(8,12,28,.9);clip-path:polygon(28% 0,100% 0,100% 100%,0 100%)}
+.m3{border:3px solid var(--gold);box-shadow:inset 0 0 10px var(--gold)}
+.m3::after{content:"";position:absolute;left:20%;right:20%;bottom:14%;height:26%;border-radius:4px;background:rgba(6,9,20,.85);border:1.5px solid var(--gold)}
+.m4::after{content:"";position:absolute;left:18%;right:18%;bottom:12%;height:30%;border-radius:7px;background:rgba(10,14,30,.92);box-shadow:0 7px 10px rgba(0,0,0,.65)}
+
+.toast{
+  position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translate(-50%,20px);
+  max-width:min(92vw,520px);padding:12px 16px;border-radius:14px;background:#f3ecdc;color:#1a1d2b;
+  font-weight:700;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:100;text-align:center;
+}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+@media (prefers-reduced-motion:reduce){.toast{transition:none}}
+
+/* ---------- desktop ---------- */
+@media (min-width:1000px){
+  .app{display:grid;grid-template-columns:minmax(0,1fr) 440px;grid-template-areas:"top top" "stage panels";align-items:start}
+  .top{grid-area:top}
+  .stage{grid-area:stage;border-bottom:0;border-inline-end:1px solid var(--line);padding-top:6px}
+  .cvwrap{width:min(100%, calc((100vh - 200px) * 16 / 9));width:min(100%, calc((100dvh - 200px) * 16 / 9))}
+  .panels{grid-area:panels;max-height:calc(100vh - 56px);overflow-y:auto}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <h1>مصمّم الصور المصغّرة للبث</h1>
+    <span>Live Thumbnail Studio</span>
+  </header>
+
+  <section class="stage" aria-label="المعاينة">
+    <div class="cvwrap" id="cvwrap">
+      <canvas id="cv" width="1280" height="720" aria-label="معاينة الصورة المصغّرة 1280×720"></canvas>
+      <div class="busy" id="busy">جارٍ المعالجة…</div>
+    </div>
+    <div class="strip" id="strip" dir="ltr" aria-label="معرض الصور"></div>
+    <nav class="tabs" role="tablist" aria-label="الأدوات">
+      <button type="button" role="tab" data-tab="photos" aria-selected="true">الصور</button>
+      <button type="button" role="tab" data-tab="erase" aria-selected="false">مسح</button>
+      <button type="button" role="tab" data-tab="tpl" aria-selected="false">القالب</button>
+      <button type="button" role="tab" data-tab="text" aria-selected="false">النص</button>
+      <button type="button" class="save" id="saveBtn">حفظ PNG</button>
+    </nav>
+  </section>
+
+  <main class="panels">
+
+    <!-- ===== Photos ===== -->
+    <section class="panel" id="panel-photos" role="tabpanel">
+      <div class="field">
+        <button type="button" class="btn primary" id="pickBtn" style="width:100%">
+          اختيار من معرض الهاتف / مجلد
+          <small>Pick from phone gallery / folder</small>
+        </button>
+        <input type="file" id="pickFiles" accept="image/*" multiple hidden>
+        <input type="file" id="pickDir" accept="image/*" webkitdirectory directory multiple hidden>
+      </div>
+      <div class="field" id="dirField">
+        <button type="button" class="btn" id="dirBtn" style="width:100%">
+          اختيار مجلد كامل
+          <small>Select folder</small>
+        </button>
+      </div>
+      <div class="field"><span class="chip" id="secure"><i></i><span id="secureTxt">جارٍ التحميل…</span></span></div>
+      <div class="note" id="fileNote">
+        <b>يعمل عبر سيرفر بايثون:</b> الصور تُحمَّل تلقائيًا من مجلد التطبيق، والمسح والحفظ يعملان بدون أي إعدادات إضافية.
+        استخدم الزر أعلاه فقط لإضافة صور أخرى من هاتفك.
+        <span dir="ltr" style="display:block;margin-top:6px">Served by the Python app: images load from the app folder; erase and export just work. Use the button above only to add other photos.</span>
+      </div>
+      <div class="note">الصور التي اخترتَها من الهاتف تظهر بنقطة خضراء في الشريط. الصور التي تتطابق أسماؤها مع IMG1…IMG18 تستبدل الأصلية تلقائيًا.</div>
+    </section>
+
+    <!-- ===== Erase ===== -->
+    <section class="panel" id="panel-erase" role="tabpanel" hidden>
+      <div class="field"><span class="chip" id="engine"><i></i><span id="engineTxt">جارٍ الاتصال بالسيرفر…</span></span></div>
+      <div class="field">
+        <button type="button" class="btn" id="eraseToggle" aria-pressed="false" style="width:100%">
+          وضع تحديد النص القديم
+          <small>Select old text mode</small>
+        </button>
+      </div>
+      <div class="field">
+        <div class="lbl"><label for="brush">حجم الفرشاة <small>Brush size</small></label><output id="brushO">44</output></div>
+        <input type="range" id="brush" min="8" max="160" step="1" value="44">
+      </div>
+      <div class="grid2 field">
+        <button type="button" class="btn" id="autoBtn">كشف النص تلقائيًا <small>Auto-detect text</small></button>
+        <button type="button" class="btn" id="clearMaskBtn">إلغاء التحديد <small>Clear selection</small></button>
+      </div>
+      <div class="field">
+        <div class="lbl"><label for="pad">هامش الكشف التلقائي <small>Auto-detect margin px</small></label><output id="padO">10</output></div>
+        <input type="range" id="pad" min="0" max="40" step="1" value="10">
+      </div>
+      <div class="field">
+        <button type="button" class="btn primary" id="applyBtn" style="width:100%">
+          تنفيذ المسح
+          <small>Erase selected area</small>
+        </button>
+      </div>
+      <div class="grid2 field">
+        <button type="button" class="btn" id="undoBtn" disabled>تراجع <small>Undo erase</small></button>
+        <button type="button" class="btn" id="resetBtn">إعادة الصورة <small>Reset image</small></button>
+      </div>
+      <div class="note">
+        <b>الطريقة:</b> اضغط «كشف النص تلقائيًا» أو فعّل الوضع وارسم بإصبعك فوق الكتابة. تظهر المنطقة بلون وردي، ويمكنك الجمع بين الاثنين،
+        ثم اضغط <b>«تنفيذ المسح»</b>. الزخارف والإطارات الذهبية حول العنوان والشارة الحمراء القديمة لا يلتقطها الكشف التلقائي، فارسمها يدويًا.
+        <span dir="ltr" style="display:block;margin-top:6px">Auto-detect or paint over the old text (pink), add anything the detector missed (ornaments, the old LIVE badge), then press Erase.</span>
+      </div>
+    </section>
+
+    <!-- ===== Templates ===== -->
+    <section class="panel" id="panel-tpl" role="tabpanel" hidden>
+      <div class="tpls">
+        <button type="button" class="tpl" data-tpl="1" aria-pressed="true"><div class="mini m1"></div><span>شارة بث + تدرّج سفلي<small>Live badge + gradient</small></span></button>
+        <button type="button" class="tpl" data-tpl="2" aria-pressed="false"><div class="mini m2"></div><span>لوحة جانبية<small>Split / side banner</small></span></button>
+        <button type="button" class="tpl" data-tpl="3" aria-pressed="false"><div class="mini m3"></div><span>إطار تقني<small>Gaming / tech frame</small></span></button>
+        <button type="button" class="tpl" data-tpl="4" aria-pressed="false"><div class="mini m4"></div><span>بث نظيف<small>Clean broadcast</small></span></button>
+      </div>
+      <div class="field">
+        <div class="lbl"><label for="accent">لون التمييز <small>Accent color</small></label></div>
+        <input type="color" id="accent" value="#f2c14e">
+      </div>
+      <label class="check"><input type="checkbox" id="flip"> عكس جهة اللوحة (القالب 2) <small style="color:var(--mute)">Flip panel side</small></label>
+    </section>
+
+    <!-- ===== Text ===== -->
+    <section class="panel" id="panel-text" role="tabpanel" hidden>
+      <div class="field">
+        <div class="lbl"><label for="title">عنوان الحلقة <small>Episode title</small></label></div>
+        <textarea id="title" dir="auto" rows="2" placeholder="اكتب العنوان هنا · Type the title"></textarea>
+      </div>
+      <div class="field">
+        <div class="lbl"><label for="tag">رقم الحلقة / وسم (اختياري) <small>Episode number / tag</small></label></div>
+        <input type="text" id="tag" dir="auto" placeholder="مثال: الحلقة #01 أو بث مباشر">
+      </div>
+      <div class="field">
+        <div class="lbl"><label for="font">الخط <small>Font</small></label></div>
+        <select id="font">
+          <option value="Cairo" style="font-family:Cairo">Cairo — القاهرة</option>
+          <option value="Tajawal" style="font-family:Tajawal">Tajawal — تجوال</option>
+          <option value="Changa" style="font-family:Changa">Changa — تشانغا</option>
+          <option value="IBM Plex Sans Arabic" style="font-family:'IBM Plex Sans Arabic'">IBM Plex Sans Arabic</option>
+          <option value="Montserrat" style="font-family:Montserrat">Montserrat</option>
+        </select>
+      </div>
+      <div class="field">
+        <div class="lbl"><label for="size">حجم الخط <small>Font size</small></label><output id="sizeO">88</output></div>
+        <input type="range" id="size" min="28" max="200" step="1" value="88">
+      </div>
+      <div class="field">
+        <div class="lbl"><label for="width">عرض النص <small>Text width %</small></label><output id="widthO">82</output></div>
+        <input type="range" id="width" min="20" max="96" step="1" value="82">
+      </div>
+      <div class="lbl" style="margin-bottom:8px">موضع سريع <small>Quick position</small></div>
+      <div class="grid2 field">
+        <button type="button" class="btn" data-pre="bc">أسفل الوسط <small>Bottom-Center</small></button>
+        <button type="button" class="btn" data-pre="c">الوسط <small>Center</small></button>
+        <button type="button" class="btn" data-pre="br">أسفل اليمين <small>Bottom-Right</small></button>
+        <button type="button" class="btn" data-pre="bl">أسفل اليسار <small>Bottom-Left</small></button>
+      </div>
+      <div class="field">
+        <div class="lbl"><label for="x">أفقي X <small>Horizontal %</small></label><output id="xO">50</output></div>
+        <input type="range" id="x" min="0" max="100" step="0.5" value="50">
+      </div>
+      <div class="field">
+        <div class="lbl"><label for="y">رأسي Y <small>Vertical %</small></label><output id="yO">84</output></div>
+        <input type="range" id="y" min="0" max="100" step="0.5" value="84">
+      </div>
+      <div class="row field">
+        <div><div class="lbl"><label for="color">لون النص <small>Text</small></label></div><input type="color" id="color" value="#ffffff"></div>
+        <div><div class="lbl"><label for="stroke">لون الحدود <small>Outline</small></label></div><input type="color" id="stroke" value="#000000"></div>
+      </div>
+      <div class="field">
+        <div class="lbl"><label for="strokeW">سماكة الحدود <small>Outline thickness</small></label><output id="strokeWO">8</output></div>
+        <input type="range" id="strokeW" min="0" max="24" step="1" value="8">
+      </div>
+    </section>
+  </main>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+'use strict';
+
+/* =====================================================================
+   Constants & state
+   ===================================================================== */
+const W = 1280, H = 720;
+const $  = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const AR = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
+
+const NAMES = Array.from({ length: 18 }, (_, i) => (i === 1 ? 'MIG2' : 'IMG' + (i + 1)) + '.jpeg');
+const FONT_WEIGHT = { 'Cairo': 900, 'Tajawal': 800, 'Changa': 700, 'IBM Plex Sans Arabic': 700, 'Montserrat': 800 };
+
+const PW = 470, SLANT = 70;               // template 2 panel geometry
+const S = {
+  tpl: 1, title: '', tag: '', font: 'Cairo', size: 88, x: 50, y: 84, align: 'center',
+  width: 82, color: '#ffffff', stroke: '#000000', strokeW: 8, accent: '#f2c14e', flip: false
+};
+const TPL_DEFAULTS = {
+  1: { x: 50, y: 84, align: 'center', width: 82, size: 88 },
+  3: { x: 50, y: 82, align: 'center', width: 76, size: 80 },
+  4: { x: 50, y: 80, align: 'center', width: 66, size: 80 }
+};
+const t2Defaults = () => ({ x: S.flip ? 17 : 83, y: 50, align: 'center', width: 29, size: 62 });
+const PRESETS = {
+  bc: { x: 50, y: 84, align: 'center' },
+  br: { x: 94, y: 84, align: 'right' },
+  bl: { x: 6,  y: 84, align: 'left' },
+  c:  { x: 50, y: 50, align: 'center' }
+};
+
+const mk = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; return c; };
+const cv = $('#cv'), ctx = cv.getContext('2d');
+const base = mk(), bctx = base.getContext('2d', { willReadFrequently: true });
+const orig = mk(), octx = orig.getContext('2d');
+const mask = mk(), mctx = mask.getContext('2d');
+
+const IMG_BASE = location.protocol === 'file:' ? './' : '/img/';
+const items = NAMES.map(n => ({ name: n.replace(/\.jpeg$/, ''), file: n, src: IMG_BASE + n, local: false }));
+let server = null;
+let current = null, currentIdx = -1;
+let hasImage = false, tainted = false;
+let erase = false, drawing = false, last = null, hover = null, hasMask = false, busy = false;
+let brush = 44;
+const history = [];
+
+/* =====================================================================
+   Helpers
+   ===================================================================== */
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.classList.add('on');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 3800);
+}
+let rafId = 0;
+function req() { if (!rafId) rafId = requestAnimationFrame(() => { rafId = 0; render(); }); }
+function lum(hex) {
+  const n = parseInt(hex.slice(1), 16), r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+}
+function rr(c, x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  c.beginPath(); c.moveTo(x + r, y);
+  c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r);
+  c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
+}
+
+/* =====================================================================
+   Gallery
+   ===================================================================== */
+const strip = $('#strip');
+function buildStrip() {
+  strip.innerHTML = '';
+  items.forEach((it, i) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'thumb' + (it.local ? ' local' : '') + (i === currentIdx ? ' on' : '');
+    b.setAttribute('aria-label', it.name);
+    const im = new Image(); im.alt = ''; im.decoding = 'async'; im.loading = 'lazy'; im.src = it.thumb || it.src;
+    const n = document.createElement('b'); n.textContent = i + 1;
+    b.append(im, n);
+    b.addEventListener('click', () => select(i));
+    strip.append(b);
+  });
+}
+function markActive() {
+  $$('.thumb', strip).forEach((b, i) => b.classList.toggle('on', i === currentIdx));
+  const b = $$('.thumb', strip)[currentIdx];
+  if (b) strip.scrollTo({ left: b.offsetLeft - strip.clientWidth / 2 + b.offsetWidth / 2, behavior: 'smooth' });
+}
+function select(i) { currentIdx = i; current = items[i]; markActive(); loadItem(current); }
+
+function drawCover(c, im) {
+  const iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height;
+  const s = Math.max(W / iw, H / ih), dw = iw * s, dh = ih * s;
+  c.clearRect(0, 0, W, H);
+  c.drawImage(im, (W - dw) / 2, (H - dh) / 2, dw, dh);
+}
+function checkTaint() {
+  try { bctx.getImageData(0, 0, 1, 1); tainted = false; } catch (e) { tainted = true; }
+  if (tainted && erase) setErase(false);
+  updSecure();
+}
+function loadItem(it) {
+  const im = new Image();
+  im.onload = () => {
+    drawCover(bctx, im);
+    octx.clearRect(0, 0, W, H); octx.drawImage(base, 0, 0);
+    history.length = 0; updUndo();
+    mctx.clearRect(0, 0, W, H); hasMask = false;
+    hasImage = true; checkTaint(); req();
+  };
+  im.onerror = () => toast('تعذّر تحميل ' + it.file + ' — ضعها بجوار الملف أو اخترها من المعرض');
+  im.src = it.src;
+}
+function updSecure() {
+  const el = $('#secure'), t = $('#secureTxt');
+  el.classList.remove('ok', 'warn');
+  if (!hasImage) { t.textContent = 'اختر صورة'; return; }
+  if (tainted) { el.classList.add('warn'); t.textContent = 'يلزم اختيار الصور من المعرض لتفعيل المسح والحفظ'; }
+  else { el.classList.add('ok'); t.textContent = 'جاهز للمسح والحفظ ✓'; }
+}
+
+function onFiles(fileList) {
+  const files = [...fileList].filter(f => /^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|bmp|avif)$/i.test(f.name));
+  if (!files.length) { toast('لم يتم اختيار أي صورة'); return; }
+  files.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  let first = -1, replaced = 0, added = 0;
+  files.forEach(f => {
+    const url = URL.createObjectURL(f);
+    const stem = f.name.replace(/\.[^.]+$/, '').toLowerCase();
+    let i = items.findIndex(it => it.name.toLowerCase() === stem);
+    if (i >= 0) {
+      if (items[i].local && items[i].src.startsWith('blob:')) URL.revokeObjectURL(items[i].src);
+      items[i].src = url; items[i].thumb = null; items[i].local = true; replaced++;
+    } else {
+      items.push({ name: f.name.replace(/\.[^.]+$/, ''), file: f.name, src: url, local: true });
+      i = items.length - 1; added++;
+    }
+    if (first < 0) first = i;
+  });
+  currentIdx = first; buildStrip();
+  select(first);
+  toast('تم تحميل ' + files.length + ' صورة' + (replaced ? ' (استبدلت ' + replaced + ' من الأصلية)' : ''));
+}
+
+/* =====================================================================
+   Text layout
+   ===================================================================== */
+function layoutText(c) {
+  const title = S.title.replace(/\r/g, '').trim(), tag = S.tag.trim();
+  if (!title && !tag) return null;
+  const fam = S.font, wt = FONT_WEIGHT[fam] || 800;
+  const fontStr = (px, w) => `${w || wt} ${px}px "${fam}", "Cairo", "Tajawal", sans-serif`;
+  const rtl = AR.test(title || tag);
+  c.save();
+  c.direction = rtl ? 'rtl' : 'ltr';
+  c.font = fontStr(S.size);
+  const maxW = W * S.width / 100;
+  const lines = [];
+  if (title) {
+    title.split('\n').forEach(par => {
+      const words = par.trim().split(/\s+/).filter(Boolean);
+      if (!words.length) { lines.push(''); return; }
+      let cur = '';
+      words.forEach(w => {
+        const t = cur ? cur + ' ' + w : w;
+        if (cur && c.measureText(t).width > maxW) { lines.push(cur); cur = w; } else cur = t;
+      });
+      lines.push(cur);
+    });
+  }
+  let tw = 0; lines.forEach(l => { tw = Math.max(tw, c.measureText(l).width); });
+  const lineH = S.size * 1.38;
+  const tagFont = Math.max(24, S.size * 0.4);
+  let tagW = 0, tagH = 0;
+  if (tag) { c.font = fontStr(tagFont, 700); tagW = c.measureText(tag).width + tagFont * 1.8; tagH = tagFont * 1.9; }
+  c.restore();
+  const gap = tag && title ? 16 : 0;
+  const bw = Math.max(tw, tagW);
+  const bh = (tag ? tagH : 0) + gap + (title ? lines.length * lineH : 0);
+  const ax = W * S.x / 100, cy = H * S.y / 100, top = cy - bh / 2;
+  const bx = S.align === 'center' ? ax - bw / 2 : S.align === 'left' ? ax : ax - bw;
+  return { title, tag, lines, lineH, tagFont, tagH, tagW, gap, bw, bh, ax, top, bx, rtl, fontStr };
+}
+
+function drawText(c, L) {
+  if (!L) return;
+  c.save();
+  c.textBaseline = 'middle';
+  const al = S.align;
+  let y = L.top;
+  if (L.tag) {
+    c.font = L.fontStr(L.tagFont, 700);
+    c.direction = AR.test(L.tag) ? 'rtl' : 'ltr';
+    const px = al === 'center' ? L.ax - L.tagW / 2 : al === 'left' ? L.ax : L.ax - L.tagW;
+    c.shadowColor = 'rgba(0,0,0,.45)'; c.shadowBlur = 14; c.shadowOffsetY = 4;
+    c.fillStyle = S.accent; rr(c, px, y, L.tagW, L.tagH, L.tagH / 2); c.fill();
+    c.shadowColor = 'transparent'; c.shadowBlur = 0; c.shadowOffsetY = 0;
+    c.fillStyle = lum(S.accent) > 0.55 ? '#14100a' : '#ffffff';
+    c.textAlign = 'center';
+    c.fillText(L.tag, px + L.tagW / 2, y + L.tagH / 2 + L.tagFont * 0.04);
+    y += L.tagH + L.gap;
+  }
+  if (L.title) {
+    c.font = L.fontStr(S.size);
+    c.direction = L.rtl ? 'rtl' : 'ltr';
+    c.textAlign = al; c.lineJoin = 'round'; c.miterLimit = 2;
+    L.lines.forEach((ln, i) => {
+      if (!ln) return;
+      const yy = y + L.lineH * (i + 0.5);
+      c.shadowColor = 'rgba(0,0,0,.55)'; c.shadowBlur = 16; c.shadowOffsetY = 4;
+      if (S.strokeW > 0) {
+        c.lineWidth = S.strokeW * 2; c.strokeStyle = S.stroke; c.strokeText(ln, L.ax, yy);
+        c.shadowColor = 'transparent'; c.shadowBlur = 0; c.shadowOffsetY = 0;
+      }
+      c.fillStyle = S.color; c.fillText(ln, L.ax, yy);
+      c.shadowColor = 'transparent'; c.shadowBlur = 0; c.shadowOffsetY = 0;
+    });
+  }
+  c.restore();
+}
+
+/* =====================================================================
+   Templates
+   ===================================================================== */
+const mir = x => S.flip ? W - x : x;
+function boxBehind(c, L, padX, padY, r) {
+  return [L.bx - padX, L.top - padY, L.bw + padX * 2, L.bh + padY * 2, r];
+}
+const TPL = {
+  1: {
+    back(c) {
+      const g = c.createLinearGradient(0, H * 0.36, 0, H);
+      g.addColorStop(0, 'rgba(5,8,18,0)'); g.addColorStop(1, 'rgba(5,8,18,.92)');
+      c.fillStyle = g; c.fillRect(0, H * 0.36, W, H * 0.64);
+      c.strokeStyle = 'rgba(255,255,255,.28)'; c.lineWidth = 6; c.strokeRect(14, 14, W - 28, H - 28);
+    },
+    front(c) {
+      c.save();
+      c.font = '800 38px "Montserrat", "Cairo", sans-serif';
+      c.direction = 'ltr'; c.textAlign = 'left'; c.textBaseline = 'middle';
+      const tw = c.measureText('LIVE').width, bw = 62 + tw + 28, bh = 68, x = 36, y = 34;
+      c.shadowColor = 'rgba(255,40,40,.95)'; c.shadowBlur = 34;
+      const g = c.createLinearGradient(0, y, 0, y + bh);
+      g.addColorStop(0, '#ff4a4a'); g.addColorStop(1, '#c70f12');
+      c.fillStyle = g; rr(c, x, y, bw, bh, 16); c.fill();
+      c.shadowBlur = 0; c.shadowColor = 'transparent';
+      c.strokeStyle = 'rgba(255,255,255,.4)'; c.lineWidth = 2; c.stroke();
+      c.fillStyle = '#fff'; c.beginPath(); c.arc(x + 32, y + bh / 2, 11, 0, Math.PI * 2); c.fill();
+      c.strokeStyle = 'rgba(255,255,255,.6)'; c.lineWidth = 3; c.beginPath(); c.arc(x + 32, y + bh / 2, 19, 0, Math.PI * 2); c.stroke();
+      c.fillStyle = '#fff'; c.fillText('LIVE', x + 62, y + bh / 2 + 2);
+      c.restore();
+    }
+  },
+  2: {
+    back(c) {
+      c.save();
+      const x0 = W - PW;
+      c.beginPath();
+      c.moveTo(mir(x0 + SLANT), 0); c.lineTo(mir(W), 0); c.lineTo(mir(W), H); c.lineTo(mir(x0), H); c.closePath();
+      const g = c.createLinearGradient(mir(x0), 0, mir(W), 0);
+      g.addColorStop(0, 'rgba(8,12,28,.80)'); g.addColorStop(1, 'rgba(8,12,28,.94)');
+      c.fillStyle = g; c.fill();
+      c.shadowColor = S.accent; c.shadowBlur = 22;
+      c.strokeStyle = S.accent; c.lineWidth = 8;
+      c.beginPath(); c.moveTo(mir(x0 + SLANT), 0); c.lineTo(mir(x0), H); c.stroke();
+      c.shadowBlur = 0; c.globalAlpha = .45; c.lineWidth = 3;
+      c.beginPath(); c.moveTo(mir(x0 + SLANT + 26), 0); c.lineTo(mir(x0 + 26), H); c.stroke();
+      c.globalAlpha = 1; c.fillStyle = S.accent;
+      c.beginPath(); c.moveTo(mir(W - 90), 0); c.lineTo(mir(W), 0); c.lineTo(mir(W), 90); c.closePath(); c.fill();
+      c.restore();
+    },
+    front() {}
+  },
+  3: {
+    back(c, L) {
+      c.save();
+      c.shadowColor = S.accent; c.shadowBlur = 26;
+      c.strokeStyle = S.accent; c.lineWidth = 6; c.strokeRect(22, 22, W - 44, H - 44);
+      c.shadowBlur = 0; c.globalAlpha = .35; c.lineWidth = 2; c.strokeRect(42, 42, W - 84, H - 84);
+      c.restore();
+      if (L) {
+        const [x, y, w, h, r] = boxBehind(c, L, 34, 20, 14);
+        c.save();
+        c.fillStyle = 'rgba(6,9,20,.82)'; rr(c, x, y, w, h, r); c.fill();
+        c.shadowColor = S.accent; c.shadowBlur = 18; c.strokeStyle = S.accent; c.lineWidth = 3; c.stroke();
+        c.shadowBlur = 0; c.fillStyle = S.accent; c.fillRect(x + 24, y + h - 6, w - 48, 6);
+        c.restore();
+      }
+    },
+    front(c) {
+      c.save();
+      c.strokeStyle = S.accent; c.lineWidth = 14; c.lineCap = 'square';
+      c.shadowColor = S.accent; c.shadowBlur = 22;
+      const o = 22, l = 96;
+      [[o, o, 1, 1], [W - o, o, -1, 1], [o, H - o, 1, -1], [W - o, H - o, -1, -1]].forEach(([x, y, sx, sy]) => {
+        c.beginPath(); c.moveTo(x + sx * l, y); c.lineTo(x, y); c.lineTo(x, y + sy * l); c.stroke();
+      });
+      c.restore();
+    }
+  },
+  4: {
+    back(c, L) {
+      const v = c.createRadialGradient(W / 2, H / 2, H * 0.45, W / 2, H / 2, H * 1.05);
+      v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,.42)');
+      c.fillStyle = v; c.fillRect(0, 0, W, H);
+      c.save(); c.strokeStyle = 'rgba(255,255,255,.2)'; c.lineWidth = 2; c.strokeRect(24, 24, W - 48, H - 48); c.restore();
+      if (L) {
+        const [x, y, w, h, r] = boxBehind(c, L, 44, 26, 28);
+        c.save();
+        c.shadowColor = 'rgba(0,0,0,.7)'; c.shadowBlur = 44; c.shadowOffsetY = 16;
+        c.fillStyle = 'rgba(10,14,30,.88)'; rr(c, x, y, w, h, r); c.fill();
+        c.shadowColor = 'transparent'; c.shadowBlur = 0; c.shadowOffsetY = 0;
+        c.strokeStyle = 'rgba(255,255,255,.22)'; c.lineWidth = 2; c.stroke();
+        c.fillStyle = S.accent; rr(c, x + w / 2 - 70, y - 5, 140, 10, 5); c.fill();
+        c.restore();
+      }
+    },
+    front() {}
+  }
+};
+
+/* =====================================================================
+   Render
+   ===================================================================== */
+function placeholder(c) {
+  const g = c.createLinearGradient(0, 0, W, H);
+  g.addColorStop(0, '#1b2646'); g.addColorStop(1, '#0d1220');
+  c.fillStyle = g; c.fillRect(0, 0, W, H);
+  c.fillStyle = '#9aa6c6'; c.font = '700 44px "Cairo", sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.direction = 'rtl'; c.fillText('اختر صورة من الشريط أسفل المعاينة', W / 2, H / 2);
+}
+function draw(c, preview) {
+  c.save();
+  c.clearRect(0, 0, W, H);
+  if (hasImage) c.drawImage(base, 0, 0); else placeholder(c);
+  if (!(preview && erase)) {
+    const L = layoutText(c);
+    TPL[S.tpl].back(c, L);
+    drawText(c, L);
+    TPL[S.tpl].front(c, L);
+  }
+  if (preview) {
+    if (hasMask) { c.globalAlpha = .55; c.drawImage(mask, 0, 0); c.globalAlpha = 1; }
+    if (erase && hover) {
+      c.lineWidth = 5; c.strokeStyle = 'rgba(0,0,0,.6)'; c.beginPath(); c.arc(hover.x, hover.y, brush / 2, 0, Math.PI * 2); c.stroke();
+      c.lineWidth = 3; c.strokeStyle = '#fff'; c.beginPath(); c.arc(hover.x, hover.y, brush / 2, 0, Math.PI * 2); c.stroke();
+    }
+  }
+  c.restore();
+}
+function render() { draw(ctx, true); }
+
+/* =====================================================================
+   Eraser: pointer handling (touch + mouse)
+   ===================================================================== */
+function ptFrom(e) {
+  const t = e.touches && e.touches.length ? e.touches[0] : (e.changedTouches && e.changedTouches.length ? e.changedTouches[0] : e);
+  const r = cv.getBoundingClientRect();
+  return { x: (t.clientX - r.left) * W / r.width, y: (t.clientY - r.top) * H / r.height };
+}
+function canErase() {
+  if (!hasImage) { toast('اختر صورة أولًا'); return false; }
+  if (tainted) {
+    toast('المتصفح يمنع تعديل هذه الصورة — افتح التطبيق عبر python app.py');
+    showTab('photos'); return false;
+  }
+  return true;
+}
+function stamp(p, q) {
+  mctx.fillStyle = mctx.strokeStyle = 'rgb(255,70,120)';
+  mctx.lineCap = 'round'; mctx.lineJoin = 'round'; mctx.lineWidth = brush;
+  if (q) { mctx.beginPath(); mctx.moveTo(q.x, q.y); mctx.lineTo(p.x, p.y); mctx.stroke(); }
+  else { mctx.beginPath(); mctx.arc(p.x, p.y, brush / 2, 0, Math.PI * 2); mctx.fill(); }
+  hasMask = true;
+}
+function begin(p) { if (busy || !erase) return; drawing = true; last = p; hover = p; stamp(p); req(); }
+function move(p) { hover = p; if (drawing) { stamp(p, last); last = p; } req(); }
+function end(keepHover) {
+  if (!drawing) return;
+  drawing = false; last = null; if (!keepHover) hover = null;
+  req();
+}
+cv.addEventListener('touchstart', e => { if (!erase) return; e.preventDefault(); if (e.touches.length > 1) return; begin(ptFrom(e)); }, { passive: false });
+cv.addEventListener('touchmove', e => { if (!erase) return; e.preventDefault(); if (drawing) move(ptFrom(e)); }, { passive: false });
+cv.addEventListener('touchend', e => { if (!erase) return; e.preventDefault(); end(false); }, { passive: false });
+cv.addEventListener('touchcancel', () => end(false));
+cv.addEventListener('mousedown', e => { if (e.button === 0 && erase) { e.preventDefault(); begin(ptFrom(e)); } });
+cv.addEventListener('mousemove', e => { if (erase && !drawing) { hover = ptFrom(e); req(); } });
+cv.addEventListener('mouseleave', () => { if (!drawing) { hover = null; req(); } });
+window.addEventListener('mousemove', e => { if (drawing) move(ptFrom(e)); });
+window.addEventListener('mouseup', () => end(true));
+
+/* =====================================================================
+   Eraser: server-side (Python) detection + inpainting
+   ===================================================================== */
+function pushHistory() {
+  history.push(bctx.getImageData(0, 0, W, H));
+  if (history.length > 10) history.shift();
+}
+const canvasBlob = c => new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('toBlob failed')), 'image/png'));
+function blobToImage(blob) {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(blob), im = new Image();
+    im.onload = () => { URL.revokeObjectURL(url); res(im); };
+    im.onerror = () => { URL.revokeObjectURL(url); rej(new Error('bad image from server')); };
+    im.src = url;
+  });
+}
+function setBusy(on, msg) {
+  busy = on; const b = $('#busy');
+  b.textContent = msg || 'جارٍ المعالجة…'; b.classList.toggle('on', on);
+}
+function needServer() {
+  if (server) return true;
+  toast('السيرفر غير متصل — شغّل: python app.py ثم افتح العنوان من المتصفح');
+  return false;
+}
+async function serverError(r) {
+  let m = 'HTTP ' + r.status;
+  try { const j = await r.json(); if (j.error) m = j.error; } catch (e) {}
+  return new Error(m);
+}
+async function autoDetect() {
+  if (busy || !canErase() || !needServer()) return;
+  setBusy(true, 'جارٍ كشف النص… (أول مرة يحمّل النموذج)');
+  try {
+    const fd = new FormData();
+    fd.append('image', await canvasBlob(base), 'image.png');
+    fd.append('pad', $('#pad').value);
+    const r = await fetch('/api/auto-mask', { method: 'POST', body: fd });
+    if (!r.ok) throw await serverError(r);
+    const n = r.headers.get('X-Boxes') || '0';
+    const im = await blobToImage(await r.blob());
+    mctx.drawImage(im, 0, 0, W, H);
+    if (n !== '0') { hasMask = true; toast('تم كشف ' + n + ' منطقة نص — راجعها ثم اضغط «تنفيذ المسح»'); }
+    else toast('لم يُكتشف نص — حدّد المنطقة يدويًا');
+  } catch (e) { toast('فشل الكشف: ' + e.message); }
+  finally { setBusy(false); req(); }
+}
+async function applyErase() {
+  if (busy) return;
+  if (!hasMask) { toast('حدّد النص أولًا (كشف تلقائي أو رسم بالإصبع)'); return; }
+  if (!hasImage || !needServer()) return;
+  setBusy(true, 'جارٍ المسح…');
+  try {
+    const fd = new FormData();
+    fd.append('image', await canvasBlob(base), 'image.png');
+    fd.append('mask', await canvasBlob(mask), 'mask.png');
+    const r = await fetch('/api/inpaint', { method: 'POST', body: fd });
+    if (!r.ok) throw await serverError(r);
+    const engine = r.headers.get('X-Engine');
+    const im = await blobToImage(await r.blob());
+    pushHistory();
+    bctx.clearRect(0, 0, W, H); bctx.drawImage(im, 0, 0, W, H);
+    mctx.clearRect(0, 0, W, H); hasMask = false; updUndo();
+    toast('تم المسح بواسطة ' + (engine === 'lama' ? 'LaMa' : 'OpenCV'));
+  } catch (e) { toast('فشل المسح: ' + e.message); }
+  finally { setBusy(false); req(); }
+}
+function clearMask() { mctx.clearRect(0, 0, W, H); hasMask = false; req(); }
+function updServer() {
+  const el = $('#engine'), t = $('#engineTxt');
+  el.classList.remove('ok', 'warn');
+  if (!server) { el.classList.add('warn'); t.textContent = 'السيرفر غير متصل — شغّل python app.py'; return; }
+  el.classList.add(server.lama_installed ? 'ok' : 'warn');
+  t.textContent = (server.lama_installed ? 'ترميم LaMa (جودة عالية)' : 'ترميم OpenCV (أساسي)') +
+    (server.ocr_installed ? '، الكشف التلقائي جاهز' : '، الكشف التلقائي غير مثبّت');
+}
+async function initServer() {
+  if (location.protocol === 'file:') { server = null; updServer(); return; }
+  try {
+    const [st, im] = await Promise.all([
+      fetch('/api/status').then(r => r.json()),
+      fetch('/api/images').then(r => r.json())
+    ]);
+    server = st;
+    if (im.images && im.images.length) {
+      items.length = 0;
+      im.images.forEach(n => items.push({
+        name: n.replace(/\.[^.]+$/, ''), file: n, local: false,
+        src: '/img/' + encodeURIComponent(n), thumb: '/thumb/' + encodeURIComponent(n)
+      }));
+    }
+  } catch (e) { server = null; }
+  updServer();
+}
+function updUndo() { $('#undoBtn').disabled = history.length === 0; }
+function undo() {
+  if (!history.length || busy) return;
+  bctx.putImageData(history.pop(), 0, 0); updUndo(); req();
+}
+function resetImage() {
+  if (!hasImage || busy) { if (!hasImage) toast('اختر صورة أولًا'); return; }
+  pushHistory(); bctx.clearRect(0, 0, W, H); bctx.drawImage(orig, 0, 0); updUndo(); req();
+  toast('أُعيدت الصورة الأصلية — يمكنك التراجع');
+}
+function setErase(v) {
+  if (v && !canErase()) v = false;
+  erase = v; hover = null;
+  $('#eraseToggle').setAttribute('aria-pressed', String(v));
+  $('#cvwrap').classList.toggle('erasing', v);
+  req();
+}
+
+/* =====================================================================
+   Save / export
+   ===================================================================== */
+function fname() {
+  let n = 'thumbnail-' + (current ? current.name.replace(/[\\/:*?"<>|\s]+/g, '-') : 'image');
+  const t = S.title.trim().replace(/[\\/:*?"<>|\r\n\t]+/g, ' ').trim().replace(/\s+/g, '-').slice(0, 40);
+  if (t) n += '-' + t;
+  return n + '.png';
+}
+function save() {
+  if (!hasImage) { toast('اختر صورة أولًا'); return; }
+  if (tainted) {
+    toast('لتفعيل الحفظ: اضغط «اختيار من معرض الهاتف» واختر الصور مرة واحدة');
+    showTab('photos'); return;
+  }
+  const ex = mk();
+  draw(ex.getContext('2d'), false);
+  try {
+    ex.toBlob(async blob => {
+      if (!blob) { toast('تعذّر إنشاء الصورة'); return; }
+      const name = fname();
+      const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      if (isIOS && navigator.canShare) {
+        try {
+          const file = new File([blob], name, { type: 'image/png' });
+          if (navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); return; }
+        } catch (err) { if (err && err.name === 'AbortError') return; }
+      }
+      const url = URL.createObjectURL(blob), a = document.createElement('a');
+      a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      toast('تم الحفظ: ' + name);
+    }, 'image/png');
+  } catch (err) {
+    tainted = true; updSecure(); toast('المتصفح منع التصدير — اختر الصور من المعرض');
+  }
+}
+
+/* =====================================================================
+   UI wiring
+   ===================================================================== */
+function showTab(name) {
+  $$('.tabs [role=tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === name)));
+  $$('.panel').forEach(p => { p.hidden = p.id !== 'panel-' + name; });
+  if (name !== 'erase' && erase) setErase(false);
+}
+$$('.tabs [role=tab]').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
+$('#saveBtn').addEventListener('click', save);
+
+// pickers
+$('#pickBtn').addEventListener('click', () => $('#pickFiles').click());
+$('#dirBtn').addEventListener('click', () => $('#pickDir').click());
+[$('#pickFiles'), $('#pickDir')].forEach(inp => inp.addEventListener('change', e => {
+  const files = [...e.target.files]; e.target.value = ''; onFiles(files);
+}));
+if (window.matchMedia && matchMedia('(pointer:coarse)').matches) $('#dirField').hidden = true;
+if (location.protocol !== 'file:') $('#fileNote').style.opacity = '.7';
+
+// erase controls
+$('#eraseToggle').addEventListener('click', () => setErase(!erase));
+$('#undoBtn').addEventListener('click', undo);
+$('#resetBtn').addEventListener('click', resetImage);
+$('#autoBtn').addEventListener('click', autoDetect);
+$('#applyBtn').addEventListener('click', applyErase);
+$('#clearMaskBtn').addEventListener('click', clearMask);
+$('#pad').addEventListener('input', e => { $('#padO').textContent = e.target.value; });
+$('#brush').addEventListener('input', e => { brush = +e.target.value; $('#brushO').textContent = brush; });
+window.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); undo(); } });
+
+// fonts
+let fontTimer;
+function ensureFont() {
+  clearTimeout(fontTimer);
+  fontTimer = setTimeout(() => {
+    if (!document.fonts || !document.fonts.load) return;
+    const sample = (S.title + S.tag + ' أبجد هوز Abc').slice(0, 200);
+    document.fonts.load(`${FONT_WEIGHT[S.font] || 800} 48px "${S.font}"`, sample)
+      .then(() => document.fonts.load(`700 24px "${S.font}"`, sample))
+      .then(req).catch(() => {});
+  }, 120);
+}
+
+// range binders
+const syncers = [];
+function bindRange(id, key) {
+  const el = $('#' + id), o = $('#' + id + 'O');
+  el.addEventListener('input', () => { S[key] = +el.value; if (o) o.textContent = el.value; req(); });
+  syncers.push(() => { el.value = S[key]; if (o) o.textContent = el.value; });
+}
+bindRange('size', 'size'); bindRange('width', 'width'); bindRange('x', 'x'); bindRange('y', 'y'); bindRange('strokeW', 'strokeW');
+function syncUI() { syncers.forEach(f => f()); }
+
+$('#title').addEventListener('input', e => { S.title = e.target.value; ensureFont(); req(); });
+$('#tag').addEventListener('input', e => { S.tag = e.target.value; ensureFont(); req(); });
+$('#font').addEventListener('change', e => { S.font = e.target.value; ensureFont(); req(); });
+$('#color').addEventListener('input', e => { S.color = e.target.value; req(); });
+$('#stroke').addEventListener('input', e => { S.stroke = e.target.value; req(); });
+$('#accent').addEventListener('input', e => { S.accent = e.target.value; req(); });
+$('#flip').addEventListener('change', e => {
+  S.flip = e.target.checked;
+  if (S.tpl === 2) { Object.assign(S, t2Defaults()); syncUI(); }
+  req();
+});
+$$('[data-pre]').forEach(b => b.addEventListener('click', () => { Object.assign(S, PRESETS[b.dataset.pre]); syncUI(); req(); }));
+
+function setTpl(n) {
+  S.tpl = n;
+  Object.assign(S, n === 2 ? t2Defaults() : TPL_DEFAULTS[n]);
+  $$('.tpl').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.tpl === n)));
+  syncUI(); req();
+}
+$$('.tpl').forEach(b => b.addEventListener('click', () => setTpl(+b.dataset.tpl)));
+
+/* =====================================================================
+   Init
+   ===================================================================== */
+syncUI();
+updSecure();
+render();
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(req);
+initServer().then(() => { buildStrip(); if (items.length) select(0); });
+})();
+</script>
+</body>
+</html>
